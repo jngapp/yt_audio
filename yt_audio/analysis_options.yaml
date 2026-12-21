@@ -1,0 +1,9 @@
+include: package:lints/recommended.yaml
+
+analyzer:
+  exclude:
+    - "server/**"
+
+linter:
+  rules:
+    prefer_relative_imports: true

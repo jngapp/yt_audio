@@ -1,0 +1,49 @@
+name: Live health check
+
+# Detects YouTube-side breakage before users do. A failing run notifies the
+# repository watchers; check the logs to see which path broke.
+
+on:
+  schedule:
+    - cron: '41 */4 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  dart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: dart pub get
+      - run: dart analyze
+      - run: dart test
+      - name: Live resolution (fast path, JS solver, proxy)
+        if: github.event_name != 'pull_request'
+        run: dart test -P live
+
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server/yt_audio_server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pip install -r requirements.txt pytest
+      - run: pytest -q
+      - name: Live yt-dlp smoke test
+        if: github.event_name != 'pull_request'
+        run: YTA_LIVE=1 pytest -q -k live
+      - name: Docker image builds
+        run: docker build -t yt_audio_server .

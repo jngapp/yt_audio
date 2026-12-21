@@ -1,0 +1,21 @@
+services:
+  yt_audio_server:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      YTA_API_KEY: ${YTA_API_KEY:?set YTA_API_KEY}
+      YTA_POT_PROVIDER_URL: http://bgutil:4416
+      YTDLP_CHANNEL: ${YTDLP_CHANNEL:-stable}
+    volumes:
+      # Mount the config so `tool/sync_clients.dart` updates are served without a rebuild.
+      - ./config:/app/config:ro
+    depends_on:
+      - bgutil
+
+  # PO token provider used by yt-dlp for clients that need one.
+  bgutil:
+    image: brainicism/bgutil-ytdlp-pot-provider:2.0.2
+    restart: unless-stopped
+    init: true

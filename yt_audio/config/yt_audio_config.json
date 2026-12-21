@@ -1,0 +1,214 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-21T04:42:36.935696Z",
+  "source": "https://github.com/yt-dlp/yt-dlp/tree/master",
+  "clients": [
+    {
+      "id": "web",
+      "client": {
+        "clientName": "WEB",
+        "clientVersion": "2.20260708.00.00"
+      },
+      "clientNameId": 1,
+      "requiresJsPlayer": true,
+      "playerJsPath": "tv-player-ias.vflset/tv-player-ias.js",
+      "requiresPoToken": true
+    },
+    {
+      "id": "web_safari",
+      "client": {
+        "clientName": "WEB",
+        "clientVersion": "2.20260708.00.00",
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
+      },
+      "clientNameId": 1,
+      "requiresJsPlayer": true,
+      "playerJsPath": "tv-player-ias.vflset/tv-player-ias.js",
+      "requiresPoToken": true
+    },
+    {
+      "id": "web_embedded",
+      "client": {
+        "clientName": "WEB_EMBEDDED_PLAYER",
+        "clientVersion": "2.20260708.00.00",
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
+      },
+      "clientNameId": 56,
+      "requiresJsPlayer": true,
+      "playerJsPath": "tv-player-ias.vflset/tv-player-ias.js",
+      "requiresPoToken": true
+    },
+    {
+      "id": "web_music",
+      "client": {
+        "clientName": "WEB_REMIX",
+        "clientVersion": "1.20260707.12.00"
+      },
+      "clientNameId": 67,
+      "host": "music.youtube.com",
+      "requiresJsPlayer": true,
+      "playerJsPath": "tv-player-ias.vflset/tv-player-ias.js",
+      "requiresPoToken": true
+    },
+    {
+      "id": "android",
+      "client": {
+        "clientName": "ANDROID",
+        "clientVersion": "21.26.364",
+        "androidSdkVersion": 30,
+        "userAgent": "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip",
+        "osName": "Android",
+        "osVersion": "11"
+      },
+      "clientNameId": 3,
+      "requiresJsPlayer": false,
+      "requiresPoToken": true
+    },
+    {
+      "id": "android_vr",
+      "client": {
+        "clientName": "ANDROID_VR",
+        "clientVersion": "1.65.10",
+        "deviceMake": "Oculus",
+        "deviceModel": "Quest 3",
+        "androidSdkVersion": 32,
+        "userAgent": "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        "osName": "Android",
+        "osVersion": "12L"
+      },
+      "clientNameId": 28,
+      "requiresJsPlayer": false,
+      "requiresPoToken": true
+    },
+    {
+      "id": "ios",
+      "client": {
+        "clientName": "IOS",
+        "clientVersion": "21.26.4",
+        "deviceMake": "Apple",
+        "deviceModel": "iPhone16,2",
+        "userAgent": "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        "osName": "iPhone",
+        "osVersion": "18.3.2.22D82"
+      },
+      "clientNameId": 5,
+      "requiresJsPlayer": false,
+      "requiresPoToken": true
+    },
+    {
+      "id": "ios_producer",
+      "client": {
+        "clientName": "IOS_PRODUCER",
+        "clientVersion": "0.147.945",
+        "deviceMake": "Apple",
+        "deviceModel": "iPhone16,2",
+        "userAgent": "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        "osName": "iPhone",
+        "osVersion": "18.3.2.22D82"
+      },
+      "clientNameId": 92,
+      "requiresJsPlayer": false,
+      "requiresPoToken": false
+    },
+    {
+      "id": "visionos",
+      "client": {
+        "clientName": "VISIONOS",
+        "clientVersion": "1.02",
+        "deviceMake": "Apple",
+        "deviceModel": "RealityDevice17,1",
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        "osName": "visionOS",
+        "osVersion": "26.5.23O471"
+      },
+      "clientNameId": 101,
+      "requiresJsPlayer": false,
+      "requiresPoToken": false
+    },
+    {
+      "id": "mweb",
+      "client": {
+        "clientName": "MWEB",
+        "clientVersion": "2.20260708.05.00",
+        "userAgent": "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)"
+      },
+      "clientNameId": 2,
+      "requiresJsPlayer": true,
+      "playerJsPath": "tv-player-ias.vflset/tv-player-ias.js",
+      "requiresPoToken": true
+    },
+    {
+      "id": "tv",
+      "client": {
+        "clientName": "TVHTML5",
+        "clientVersion": "7.20260707.07.00",
+        "userAgent": "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)"
+      },
+      "clientNameId": 7,
+      "requiresJsPlayer": true,
+      "playerJsPath": "player_ias_tcl.vflset/en_US/base.js",
+      "requiresPoToken": false
+    },
+    {
+      "id": "tv_downgraded",
+      "client": {
+        "clientName": "TVHTML5",
+        "clientVersion": "5.20260707",
+        "userAgent": "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+      },
+      "clientNameId": 7,
+      "requiresJsPlayer": true,
+      "playerJsPath": "player_ias_tcl.vflset/en_US/base.js",
+      "requiresPoToken": false
+    },
+    {
+      "id": "tv_samsung",
+      "client": {
+        "clientName": "TVHTML5",
+        "clientVersion": "5.20260707",
+        "deviceMake": "Samsung",
+        "deviceModel": "UKS9800",
+        "userAgent": "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+        "osName": "Tizen",
+        "osVersion": "2.4.0"
+      },
+      "clientNameId": 7,
+      "requiresJsPlayer": true,
+      "playerJsPath": "tv-player-ias.vflset/tv-player-ias.js",
+      "requiresPoToken": false
+    },
+    {
+      "id": "tv_simply",
+      "client": {
+        "clientName": "TVHTML5_SIMPLY",
+        "clientVersion": "1.0"
+      },
+      "clientNameId": 75,
+      "requiresJsPlayer": true,
+      "playerJsPath": "player_ias_tcl.vflset/en_US/base.js",
+      "requiresPoToken": true
+    }
+  ],
+  "defaultClients": [
+    "tv_samsung",
+    "visionos"
+  ],
+  "jslessClients": [
+    "visionos"
+  ],
+  "fallbackClients": [
+    "ios_producer",
+    "web_embedded"
+  ],
+  "ejs": {
+    "version": "0.9.0",
+    "lib": {
+      "url": "https://github.com/yt-dlp/ejs/releases/download/0.9.0/yt.solver.lib.min.js",
+      "sha256": "e6fe4b2737342acc9d89fa5f92d396327f70e4eb440502559dd10698db4eeb92"
+    },
+    "core": {
+      "url": "https://github.com/yt-dlp/ejs/releases/download/0.9.0/yt.solver.core.min.js",
+      "sha256": "0d53402acfb7633a0cef0f7721a4c6afcaf535e69b9929b3735cd91d86b4d304"
+    }
+  }
+}
