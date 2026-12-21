@@ -11,7 +11,11 @@ dependencies:
   flutter:
     sdk: flutter
   yt_audio:
-    path: ../yt_audio
+    git:
+      url: https://github.com/jngapp/yt_audio
+      path: yt_audio
+      ref: ^0.1.0
+#    path: ../yt_audio
   logging: ^1.3.0
   path_provider: ^2.1.5
   webview_flutter: ^4.14.1
