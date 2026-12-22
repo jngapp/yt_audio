@@ -1,8 +1,6 @@
-import 'dart:convert';
-
 import 'package:http/http.dart' as http;
+import 'package:yt_innertube/yt_innertube.dart';
 
-import '../config/client_profile.dart';
 import '../errors.dart';
 import 'player_response.dart';
 
@@ -21,16 +19,6 @@ class PlayerApi {
     String? poToken,
   }) async {
     final body = {
-      'context': {
-        'client': {
-          ...profile.client,
-          'hl': 'en',
-          'gl': 'US',
-          'timeZone': 'UTC',
-          'utcOffsetMinutes': 0,
-          if (visitorData != null) 'visitorData': visitorData,
-        },
-      },
       'videoId': videoId,
       'playbackContext': {
         'contentPlaybackContext': {
@@ -42,28 +30,15 @@ class PlayerApi {
       'contentCheckOk': true,
       'racyCheckOk': true,
       if (poToken != null) 'serviceIntegrityDimensions': {'poToken': poToken},
-      ...profile.extraBody,
     };
-    final uri = Uri.https(
-        profile.host, '/youtubei/v1/player', {'prettyPrint': 'false'});
-    final res = await _http
-        .post(uri,
-            headers: {
-              'Content-Type': 'application/json',
-              'User-Agent': profile.userAgent,
-              'X-Youtube-Client-Name': '${profile.clientNameId}',
-              'X-Youtube-Client-Version': profile.clientVersion,
-              'Origin': 'https://${profile.host}',
-              if (visitorData != null) 'X-Goog-Visitor-Id': visitorData,
-            },
-            body: json.encode(body))
-        .timeout(timeout);
-    if (res.statusCode != 200) {
-      throw YtAudioException(
-          '${profile.id}: player request failed (HTTP ${res.statusCode})',
-          retryable: res.statusCode >= 500 || res.statusCode == 429);
+    final client =
+        InnertubeClient(httpClient: _http, profile: profile, timeout: timeout);
+    final Map<String, dynamic> json;
+    try {
+      json = await client.post('player', body, visitorData: visitorData);
+    } on InnertubeException catch (e) {
+      throw YtAudioException(e.message, retryable: e.retryable);
     }
-    return PlayerResponse.fromJson(
-        json.decode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>);
+    return PlayerResponse.fromJson(json);
   }
 }

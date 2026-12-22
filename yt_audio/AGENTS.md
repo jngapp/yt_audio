@@ -7,6 +7,7 @@
 
 # Maintenance
 
+- InnerTube plumbing (`ClientProfile`, `InnertubeClient`, `nav`, `InnertubeException`) lives in the sibling `../yt_innertube` package, shared with `yt_search` (`packages/yt_search`). `lib/src/config/client_profile.dart` is just a re-export — keep it so public imports stay stable. `yt_innertube` must stay inside this repo so the git-URL dependents (`yt_audio_flutter`, downstream apps) resolve the path dep.
 - Never hand-edit `lib/src/config/defaults.g.dart` or `config/yt_audio_config.json`; run `dart run tool/sync_clients.dart`.
 - Client facts come from yt-dlp `yt_dlp/extractor/youtube/_base.py` (INNERTUBE_CLIENTS) and `_video.py` (`_DEFAULT_*CLIENTS`, player JS variants). The ejs version comes from `jsc/_builtin/vendor/_info.py`.
 - ejs solver bootstrap must define a global `require` that maps to `lib` and call `jsc.default(input)` (same as yt-dlp `ejs.py`).

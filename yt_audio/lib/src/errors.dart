@@ -1,11 +1,8 @@
+import 'package:yt_innertube/yt_innertube.dart';
+
 /// Base exception thrown by yt_audio.
-class YtAudioException implements Exception {
-  final String message;
-
-  /// Whether retrying later (or with another path) may succeed.
-  final bool retryable;
-
-  const YtAudioException(this.message, {this.retryable = true});
+class YtAudioException extends InnertubeException {
+  const YtAudioException(super.message, {super.retryable});
 
   @override
   String toString() => 'YtAudioException: $message';
