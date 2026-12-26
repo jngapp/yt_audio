@@ -1,6 +1,6 @@
 name: yt_audio
 description: Fast, resilient YouTube audio URL resolution for playback. Races JS-less InnerTube clients, solves n/sig with an embedded JS runtime, loads its client config remotely, and falls back to a self-hosted yt-dlp server.
-version: 0.1.0
+version: 0.1.1
 publish_to: none
 
 topics:
@@ -17,7 +17,11 @@ false_secrets:
 dependencies:
   crypto: ^3.0.3
   yt_innertube:
-    path: ../yt_innertube
+    git:
+      url: https://github.com/jngapp/yt_audio
+      path: yt_innertube
+      ref: ^0.1.1
+#    path: ../yt_innertube
   http: ^1.2.0
   logging: ^1.3.0
 dev_dependencies:

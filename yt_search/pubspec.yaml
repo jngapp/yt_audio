@@ -16,8 +16,8 @@ dependencies:
   json_annotation: ^4.9.0
   yt_innertube:
     git:
-      url: https://github.com/jngapp/yt_innertube
-      path: yt_audio
+      url: https://github.com/jngapp/yt_audio
+      path: yt_innertube
       ref: ^0.1.1
 
 dev_dependencies:
