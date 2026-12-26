@@ -1,6 +1,6 @@
 name: yt_search
 description: YouTube Music (WEB_REMIX InnerTube) search, browse and suggestions. Pure Dart; pair with yt_audio to resolve videoIds into playable streams.
-version: 0.1.1
+version: 0.1.2
 publish_to: none
 
 topics:
