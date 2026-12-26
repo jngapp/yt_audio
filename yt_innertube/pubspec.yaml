@@ -1,6 +1,6 @@
 name: yt_innertube
 description: Shared InnerTube (YouTube internal API) plumbing - client profiles, visitor data, request transport - used by yt_audio and yt_search.
-version: 0.1.0
+version: 0.1.1
 publish_to: none
 
 environment:
