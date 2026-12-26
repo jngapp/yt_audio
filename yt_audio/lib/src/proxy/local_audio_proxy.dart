@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 
 import '../resolver/format_selector.dart';
 import '../resolver/resolved_audio.dart';
+import 'mp4_patch.dart';
 
 typedef AudioLookup = Future<ResolvedAudio>
     Function(String videoId, AudioPreference pref, {bool forceRefresh});
@@ -22,9 +24,13 @@ class LocalAudioProxy {
   static final _log = Logger('yt_audio.LocalAudioProxy');
   static final _rangeRe = RegExp(r'^bytes=(\d*)-(\d*)$');
 
+  /// Prefix of an MP4 that must hold the whole `moov` box to be patched.
+  static const _headSize = 8192;
+
   final AudioLookup _lookup;
   final http.Client _http;
   final int chunkSize;
+  final _patches = <String, Future<ByteSpan?>>{};
   HttpServer? _server;
   Future<void>? _starting;
 
@@ -112,6 +118,7 @@ class LocalAudioProxy {
       headersSent = true;
       if (req.method == 'HEAD') return;
 
+      final mp4 = audio.mimeType.startsWith('audio/mp4');
       var pos = start;
       var refreshed = false;
       while (pos <= end) {
@@ -134,7 +141,10 @@ class LocalAudioProxy {
         }
         refreshed = false;
         var received = 0;
-        await res.addStream(upstream.stream.map((chunk) {
+        final body = mp4 && pos < _headSize
+            ? _patchHead(upstream.stream, pos, audio)
+            : upstream.stream;
+        await res.addStream(body.map((chunk) {
           received += chunk.length;
           return chunk;
         }));
@@ -161,6 +171,66 @@ class LocalAudioProxy {
         // Client went away.
       }
     }
+  }
+
+  static String _patchKey(ResolvedAudio audio) =>
+      '${audio.videoId}:${audio.itag}:${audio.contentLength}';
+
+  /// Zeroes the `mdhd` duration in [stream] (starting at file offset [at]) so
+  /// AVFoundation reports the real length (see
+  /// [locateFragmentedMdhdDuration]). A stream starting at 0 is inspected
+  /// directly; otherwise the head is fetched once and cached.
+  Stream<List<int>> _patchHead(
+      Stream<List<int>> stream, int at, ResolvedAudio audio) async* {
+    final key = _patchKey(audio);
+    final it = StreamIterator(stream);
+    try {
+      if (at == 0 && !_patches.containsKey(key)) {
+        final head = BytesBuilder(copy: false);
+        while (head.length < _headSize && await it.moveNext()) {
+          head.add(it.current);
+        }
+        final bytes = head.takeBytes();
+        final span = locateFragmentedMdhdDuration(bytes);
+        if (span != null || bytes.length >= _headSize) {
+          _patches[key] = Future.value(span);
+        }
+        if (bytes.isNotEmpty) {
+          yield span == null ? bytes : zeroSpan(bytes, 0, span);
+        }
+        at = bytes.length;
+      }
+      Future<ByteSpan?>? span;
+      while (await it.moveNext()) {
+        var chunk = it.current;
+        if (at < _headSize) {
+          final s = await (span ??= _mdhdPatch(audio));
+          if (s != null) chunk = zeroSpan(chunk, at, s);
+        }
+        at += chunk.length;
+        yield chunk;
+      }
+    } finally {
+      await it.cancel();
+    }
+  }
+
+  Future<ByteSpan?> _mdhdPatch(ResolvedAudio audio) {
+    final key = _patchKey(audio);
+    return _patches[key] ??= () async {
+      try {
+        final res = await _fetch(audio, 'bytes=0-${_headSize - 1}');
+        final head = await res.stream.toBytes();
+        if (res.statusCode != 206 && res.statusCode != 200) {
+          throw HttpException('Upstream returned ${res.statusCode}');
+        }
+        return locateFragmentedMdhdDuration(head);
+      } on Object catch (e) {
+        _log.fine('mdhd patch lookup failed for ${audio.videoId}: $e');
+        _patches.remove(key);
+        return null;
+      }
+    }();
   }
 
   Future<http.StreamedResponse> _fetch(ResolvedAudio audio, String? range) {

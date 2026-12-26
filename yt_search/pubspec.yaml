@@ -1,6 +1,6 @@
 name: yt_search
 description: YouTube Music (WEB_REMIX InnerTube) search, browse and suggestions. Pure Dart; pair with yt_audio to resolve videoIds into playable streams.
-version: 0.1.0
+version: 0.1.1
 publish_to: none
 
 topics:
@@ -15,7 +15,10 @@ dependencies:
   http: ^1.2.0
   json_annotation: ^4.9.0
   yt_innertube:
-    path: ../yt_innertube
+    git:
+      url: https://github.com/jngapp/yt_innertube
+      path: yt_audio
+      ref: ^0.1.0
 
 dev_dependencies:
   build_runner: ^2.4.13

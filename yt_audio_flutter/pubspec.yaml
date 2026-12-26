@@ -1,6 +1,6 @@
 name: yt_audio_flutter
 description: Flutter integration for yt_audio - off-screen WebView JS runtime (V8/JSC) for the YouTube challenge solver and a persistent file cache.
-version: 0.1.0
+version: 0.1.1
 publish_to: none
 
 environment:
@@ -14,7 +14,7 @@ dependencies:
     git:
       url: https://github.com/jngapp/yt_audio
       path: yt_audio
-      ref: ^0.1.0
+      ref: ^0.1.1
 #    path: ../yt_audio
   logging: ^1.3.0
   path_provider: ^2.1.5

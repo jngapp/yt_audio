@@ -145,8 +145,10 @@ mixin SearchMixin on YtMusicService {
 
   Map<String, dynamic> _handleMusicCardShelfRenderer(Map item) {
     Map<String, dynamic> section = {};
-    section.addAll(_handleHeader(
-        nav(item, ['header', 'musicCardShelfHeaderBasicRenderer'])));
+    final header = nav(item, ['header', 'musicCardShelfHeaderBasicRenderer']);
+    if (header is Map) {
+      section.addAll(_handleHeader(header));
+    }
     section['contents'] = [];
     section['contents'].add(_handleTopResult(item));
     List? contents = nav(item, ['contents']);

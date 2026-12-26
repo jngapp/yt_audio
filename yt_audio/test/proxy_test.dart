@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
+import 'package:yt_audio/src/proxy/mp4_patch.dart';
 import 'package:yt_audio/yt_audio.dart';
 
 /// Minimal googlevideo stand-in: serves [data] with Range support, rejects
@@ -16,6 +17,8 @@ class Upstream {
 
   Upstream(int size)
       : data = Uint8List.fromList(List.generate(size, (i) => i % 251));
+
+  Upstream.bytes(this.data);
 
   Future<void> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -45,7 +48,51 @@ class Upstream {
   Uri url(String path) => Uri.parse('http://127.0.0.1:${server.port}$path');
 }
 
+Uint8List box(String type, List<int> body) => Uint8List.fromList([
+      ...(ByteData(4)..setUint32(0, body.length + 8)).buffer.asUint8List(),
+      ...type.codeUnits,
+      ...body,
+    ]);
+
+/// YouTube-style fragmented m4a: durations in mvhd/mdhd plus fragments.
+Uint8List fragmentedMp4(int size, {bool fragmented = true}) {
+  final mdhd = ByteData(24)
+    ..setUint32(12, 44100)
+    ..setUint32(16, 9397248);
+  final head = [
+    ...box('ftyp', 'dash\x00\x00\x00\x00iso6mp41'.codeUnits),
+    ...box('moov', [
+      ...box('mvhd', List.filled(100, 7)),
+      if (fragmented) ...box('mvex', box('trex', List.filled(24, 0))),
+      ...box('trak', [
+        ...box('tkhd', List.filled(84, 0)),
+        ...box('mdia', box('mdhd', mdhd.buffer.asUint8List())),
+      ]),
+    ]),
+  ];
+  return Uint8List.fromList(
+      [...head, ...List.generate(size - head.length, (i) => i % 251 + 1)]);
+}
+
 void main() {
+  group('locateFragmentedMdhdDuration', () {
+    test('finds the mdhd duration of a fragmented file', () {
+      final data = fragmentedMp4(4000);
+      final span = locateFragmentedMdhdDuration(data)!;
+      expect(ByteData.sublistView(data).getUint32(span.start), 9397248);
+      expect(span.end - span.start, 4);
+    });
+
+    test('ignores non-fragmented and truncated files', () {
+      expect(
+          locateFragmentedMdhdDuration(fragmentedMp4(4000, fragmented: false)),
+          isNull);
+      expect(locateFragmentedMdhdDuration(fragmentedMp4(4000).sublist(0, 100)),
+          isNull);
+      expect(locateFragmentedMdhdDuration(Uint8List(64)), isNull);
+    });
+  });
+
   late Upstream upstream;
   late LocalAudioProxy proxy;
   late http.Client client;
@@ -135,6 +182,31 @@ void main() {
     expect(res.statusCode, 200);
     expect(res.headers['content-length'], '100000');
     expect(upstream.requests, isEmpty);
+  });
+
+  test('zeroes the mdhd duration of fragmented mp4 (iOS double duration)',
+      () async {
+    final data = fragmentedMp4(100000);
+    final span = locateFragmentedMdhdDuration(data)!;
+    final expected = Uint8List.fromList(data)
+      ..fillRange(span.start, span.end, 0);
+    await upstream.server.close(force: true);
+    upstream = Upstream.bytes(data);
+    await upstream.start();
+
+    final full = await client.get(playUri());
+    expect(full.bodyBytes, expected);
+
+    final probe = await client.get(playUri(), headers: {'Range': 'bytes=0-1'});
+    expect(probe.bodyBytes, data.sublist(0, 2));
+
+    final mid = await client.get(playUri(),
+        headers: {'Range': 'bytes=${span.start + 1}-${span.start + 99}'});
+    expect(mid.bodyBytes, expected.sublist(span.start + 1, span.start + 100));
+
+    final tail =
+        await client.get(playUri(), headers: {'Range': 'bytes=50000-'});
+    expect(tail.bodyBytes, data.sublist(50000));
   });
 
   test('unknown paths return 404', () async {
