@@ -1,6 +1,6 @@
 name: yt_audio_flutter
 description: Flutter integration for yt_audio - off-screen WebView JS runtime (V8/JSC) for the YouTube challenge solver and a persistent file cache.
-version: 0.2.0
+version: 0.2.1
 publish_to: none
 
 environment:
