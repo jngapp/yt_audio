@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -11,7 +12,7 @@ import 'package:yt_audio/yt_audio.dart';
 /// Minimal googlevideo stand-in: serves [data] with Range support, rejects
 /// paths starting with /expired, and records requests.
 class Upstream {
-  final Uint8List data;
+  Uint8List data;
   final requests = <(String path, String? range, String? ua)>[];
   late HttpServer server;
   bool ignoreRanges = false;
@@ -49,6 +50,40 @@ class Upstream {
   }
 
   Uri url(String path) => Uri.parse('http://127.0.0.1:${server.port}$path');
+}
+
+/// Builds a minimal DASH fragmented MP4: ftyp, moov, sidx (3 segments),
+/// then moof+mdat payloads. [moovAtEnd] moves moov after mdat instead.
+Uint8List fmp4() {
+  final out = BytesBuilder();
+  void box(String type, List<int> payload) {
+    out.add([0, 0, 0, (8 + payload.length) & 0xFF]);
+    out.add(ascii.encode(type));
+    out.add(payload);
+  }
+
+  box('ftyp', ascii.encode('dash........'));
+  box('moov', List.filled(60, 0));
+  final sidx = BytesBuilder()
+    ..add([0, 0, 0, 0]) // version + flags
+    ..add([0, 0, 0, 1]) // reference_ID
+    ..add([0, 0, 3, 232]) // timescale = 1000
+    ..add([0, 0, 0, 0]) // earliest_presentation_time
+    ..add([0, 0, 0, 0]) // first_offset
+    ..add([0, 0]) // reserved
+    ..add([0, 3]); // reference_count
+  List<int> u32(int v) =>
+      [(v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF];
+  for (final size in [100, 200, 300]) {
+    sidx.add(u32(size)); // reference (type bit clear)
+    sidx.add(u32(5000)); // subsegment_duration = 5000 ms
+    sidx.add(u32(0)); // sap
+  }
+  box('sidx', sidx.takeBytes());
+  for (final size in [100, 200, 300]) {
+    out.add(List.filled(size, size ~/ 100));
+  }
+  return out.takeBytes();
 }
 
 void main() {
@@ -327,6 +362,77 @@ void main() {
             httpClient: client,
             requestTimeout: Duration.zero),
         throwsArgumentError);
+  });
+
+  test('serves an HLS playlist generated from the sidx index', () async {
+    await proxy.stop();
+    upstream = Upstream(0);
+    upstream.data = fmp4();
+    await upstream.start();
+    addTearDown(() => upstream.server.close(force: true));
+    proxy = LocalAudioProxy(
+        (id, pref, {bool forceRefresh = false}) async => audio('/ok'),
+        httpClient: client,
+        preferHls: true);
+    await proxy.start();
+    final playlistUri =
+        proxy.uriFor(audio('/ok'), AudioPreference.balanced);
+    expect(playlistUri.path, '/p/vid/balanced.m3u8');
+
+    final res = await client.get(playlistUri);
+    expect(res.statusCode, 200);
+    expect(res.headers['content-type'],
+        contains('application/vnd.apple.mpegurl'));
+    final lines = const LineSplitter().convert(res.body);
+    final media =
+        'http://127.0.0.1:${proxy.port}/a/vid/balanced.m4a';
+    expect(lines, containsAllInOrder([
+      '#EXTM3U',
+      '#EXT-X-VERSION:7',
+      '#EXT-X-TARGETDURATION:5',
+      '#EXT-X-PLAYLIST-TYPE:VOD',
+      '#EXT-X-MAP:URI="$media",BYTERANGE="88@0"',
+      '#EXTINF:5.000000,',
+      '#EXT-X-BYTERANGE:100@156',
+      media,
+      '#EXTINF:5.000000,',
+      '#EXT-X-BYTERANGE:200@256',
+      media,
+      '#EXTINF:5.000000,',
+      '#EXT-X-BYTERANGE:300@456',
+      media,
+      '#EXT-X-ENDLIST',
+    ]));
+    // The playlist fetch only reads the head of the file.
+    expect(upstream.requests.map((r) => r.$2), ['bytes=0-755']);
+
+    // A segment request as AVPlayer would send it.
+    upstream.requests.clear();
+    final seg = await client.get(
+        Uri.parse('http://127.0.0.1:${proxy.port}/a/vid/balanced.m4a'),
+        headers: {'Range': 'bytes=156-255'});
+    expect(seg.statusCode, 206);
+    expect(seg.bodyBytes, List.filled(100, 1));
+    expect(upstream.requests.map((r) => r.$2), ['bytes=156-255']);
+  });
+
+  test('redirects to the plain stream when there is no sidx', () async {
+    await proxy.stop();
+    upstream = Upstream(0);
+    upstream.data = Uint8List.fromList(
+        [0, 0, 0, 24, ...ascii.encode('ftyp'), ...List.filled(16, 0)]);
+    await upstream.start();
+    addTearDown(() => upstream.server.close(force: true));
+    proxy = LocalAudioProxy(
+        (id, pref, {bool forceRefresh = false}) async => audio('/ok'),
+        httpClient: client,
+        preferHls: true);
+    await proxy.start();
+    final req = await HttpClient()
+        .getUrl(Uri.parse('http://127.0.0.1:${proxy.port}'
+            '/p/vid/balanced.m3u8'))
+        .then((r) => r.close());
+    expect(req.statusCode, 200); // redirected to /a/...
   });
 
   test('unknown paths return 404', () async {

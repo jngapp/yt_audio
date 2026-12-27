@@ -7,6 +7,7 @@
 - Local `pubspec_overrides.yaml` files in the Flutter wrapper and example select the sibling `yt_audio` package; otherwise the wrapper resolves its core dependency from Git.
 - Flutter static/compile checks: `flutter analyze --no-pub` in `../yt_audio_flutter`, then `flutter build bundle --debug --no-pub` in its `example` directory.
 - Long-audio device regression: from the example, run `flutter test integration_test -d <device> --dart-define=YTA_LONG_VIDEO_ID=XM-RfCrjB-Q`. iOS requires macOS/Xcode. The optional `YTA_IOS_WAIT_TO_MINIMIZE_STALLING=false` define enables comparison against the default iOS waiting policy.
+- On iOS/macOS (`preferHls`), `resolve` returns a `/p/....m3u8` proxy URL: AVPlayer cannot progressively index DASH fragmented MP4, so the proxy builds an HLS playlist from the stream's `sidx` box (`EXT-X-MAP` init + `EXT-X-BYTERANGE` segments pointing back at `/a/...`). Streams without `sidx` redirect to the plain `/a/` endpoint.
 
 # Maintenance
 

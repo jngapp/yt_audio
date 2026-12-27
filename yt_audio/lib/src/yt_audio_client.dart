@@ -129,7 +129,10 @@ class YtAudio {
     _proxy = LocalAudioProxy(_lookup,
         httpClient: _http,
         chunkSize: proxyChunkSize,
-        requestTimeout: proxyRequestTimeout);
+        requestTimeout: proxyRequestTimeout,
+        // AVPlayer cannot progressively index DASH fragmented MP4; it gets
+        // an HLS playlist built from the stream's sidx box instead.
+        preferHls: platform == AudioPlatform.ios);
   }
 
   /// The config currently in use.

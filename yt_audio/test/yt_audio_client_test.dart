@@ -106,7 +106,7 @@ void main() {
     final yt = create(useProxy: true);
     final audio = await yt.resolve('dQw4w9WgXcQ');
     expect(audio.playbackUri.host, '127.0.0.1');
-    expect(audio.playbackUri.path, '/a/dQw4w9WgXcQ/balanced.m4a');
+    expect(audio.playbackUri.path, '/p/dQw4w9WgXcQ/balanced.m3u8');
     expect(audio.url.host, 'gv.test');
     await yt.dispose();
   });
@@ -127,7 +127,9 @@ void main() {
     });
     addTearDown(upstream.close);
     final yt = YtAudio(
-        httpClient: upstream, platform: AudioPlatform.ios, proxyChunkSize: 64);
+        httpClient: upstream,
+        platform: AudioPlatform.android,
+        proxyChunkSize: 64);
     addTearDown(yt.dispose);
     final audio = await yt.resolve('dQw4w9WgXcQ');
     ranges.clear();

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
@@ -27,14 +29,24 @@ class LocalAudioProxy {
   final http.Client _http;
   final int chunkSize;
   final Duration requestTimeout;
+
+  /// Whether [uriFor] hands out an HLS playlist for MP4 streams.
+  ///
+  /// AVPlayer (iOS/macOS) cannot progressively index a DASH fragmented MP4:
+  /// it downloads the file looking for samples instead of becoming ready.
+  /// Serving a playlist generated from the file's `sidx` index lets AVPlayer
+  /// fetch only the segments it actually needs.
+  final bool preferHls;
   final _active = <Completer<void>>{};
+  final _playlists = <String, Future<Uint8List?>>{};
   HttpServer? _server;
   Future<void>? _starting;
 
   LocalAudioProxy(this._lookup,
       {required http.Client httpClient,
       this.chunkSize = 10 * 1024 * 1024,
-      this.requestTimeout = const Duration(seconds: 30)})
+      this.requestTimeout = const Duration(seconds: 30),
+      this.preferHls = false})
       : _http = httpClient {
     if (chunkSize <= 0) throw ArgumentError.value(chunkSize, 'chunkSize');
     if (requestTimeout <= Duration.zero) {
@@ -63,14 +75,21 @@ class LocalAudioProxy {
     await _server?.close(force: true);
     _server = null;
     _starting = null;
+    _playlists.clear();
   }
 
-  Uri uriFor(ResolvedAudio audio, AudioPreference pref) => Uri(
-        scheme: 'http',
-        host: '127.0.0.1',
-        port: port,
-        path: '/a/${audio.videoId}/${pref.name}.${audio.extension}',
-      );
+  Uri uriFor(ResolvedAudio audio, AudioPreference pref) {
+    final media = '/a/${audio.videoId}/${pref.name}.${audio.extension}';
+    final hls = preferHls &&
+        audio.mimeType.contains('mp4') &&
+        audio.contentLength != null;
+    return Uri(
+      scheme: 'http',
+      host: '127.0.0.1',
+      port: port,
+      path: hls ? '/p/${audio.videoId}/${pref.name}.m3u8' : media,
+    );
+  }
 
   static void _cancel(Completer<void> abort) {
     if (!abort.isCompleted) abort.complete();
@@ -86,7 +105,8 @@ class LocalAudioProxy {
     var headersSent = false;
     try {
       final segments = req.uri.pathSegments;
-      if (segments.length != 3 || segments[0] != 'a') {
+      if (segments.length != 3 ||
+          segments[0] != 'a' && segments[0] != 'p') {
         res.statusCode = HttpStatus.notFound;
         return;
       }
@@ -97,6 +117,10 @@ class LocalAudioProxy {
       }
       final videoId = segments[1];
       final pref = AudioPreference.values.byName(segments[2].split('.').first);
+      if (segments[0] == 'p') {
+        await _playlist(req, res, videoId, pref, abort);
+        return;
+      }
       var audio = await _lookup(videoId, pref).timeout(requestTimeout);
       if (abort.isCompleted) return;
       final total = audio.contentLength;
@@ -231,11 +255,24 @@ class LocalAudioProxy {
 
   Future<void> _forward(HttpResponse res, http.StreamedResponse upstream,
       int? length, Completer<void> abort) async {
+    var forwarded = 0;
     await for (final bytes in _body(upstream, length)) {
       if (abort.isCompleted) break;
       res.add(bytes);
-      await res.flush().timeout(requestTimeout);
+      forwarded += bytes.length;
+      if (await _clientGone(res, abort)) {
+        _log.fine('  client went away after $forwarded bytes');
+        break;
+      }
     }
+  }
+
+  /// Waits until [res] has flushed or the client went away.
+  /// Returns true if the client can no longer be written to.
+  Future<bool> _clientGone(HttpResponse res, Completer<void> abort) {
+    final flushed = res.flush().then((_) => false, onError: (_) => true);
+    final gone = abort.future.then((_) => true);
+    return Future.any([flushed, gone]);
   }
 
   Stream<List<int>> _body(http.StreamedResponse response, int? length) async* {
@@ -297,4 +334,171 @@ class LocalAudioProxy {
     }
     await _forward(res, upstream, upstream.contentLength, abort);
   }
+
+  /// Serves an HLS playlist built from the file's `sidx` box, so AVPlayer
+  /// can fetch `moof`/`mdat` fragments on demand instead of scanning the
+  /// whole DASH stream. Redirects to the plain stream when the file is not
+  /// an indexed fragmented MP4.
+  Future<void> _playlist(HttpRequest req, HttpResponse res, String videoId,
+      AudioPreference pref, Completer<void> abort) async {
+    final audio = await _lookup(videoId, pref).timeout(requestTimeout);
+    if (abort.isCompleted) return;
+    final key = '${audio.videoId}:${pref.name}:${audio.itag}';
+    final body = await (_playlists[key] ??=
+        _buildPlaylist(videoId, pref, audio, abort).whenComplete(() {
+      _playlists.remove(key);
+    }));
+    if (abort.isCompleted) return;
+    if (body == null) {
+      res.statusCode = HttpStatus.found;
+      res.headers.set(HttpHeaders.locationHeader,
+          '/a/$videoId/${pref.name}.${audio.extension}');
+      return;
+    }
+    res.statusCode = HttpStatus.ok;
+    res.headers.contentType =
+        ContentType('application', 'vnd.apple.mpegurl', charset: 'utf-8');
+    res.headers.contentLength = body.length;
+    if (req.method == 'GET') res.add(body);
+  }
+
+  /// Returns the playlist text, or null when the stream has no `sidx`.
+  Future<Uint8List?> _buildPlaylist(String videoId, AudioPreference pref,
+      ResolvedAudio audio, Completer<void> abort) async {
+    var head = await _fetchBytes(audio, 0, 65535, abort);
+    _log.fine('head fetch returned ${head?.length} bytes');
+    if (head == null) return null;
+    var sidxOffset = -1;
+    var sidxSize = 0;
+    var pos = 0;
+    while (pos + 8 <= head.length) {
+      var size = _u32(head, pos);
+      final type = String.fromCharCodes(head, pos + 4, pos + 8);
+      var header = 8;
+      if (size == 1) {
+        if (pos + 16 > head.length) return null;
+        size = _u64(head, pos + 8);
+        header = 16;
+      } else if (size == 0) {
+        return null; // box extends to EOF: not an indexed file
+      }
+      if (size < header) return null;
+      if (type == 'sidx') {
+        sidxOffset = pos;
+        sidxSize = size;
+        break;
+      }
+      if (type == 'mdat' || type == 'moof') return null; // no index
+      pos += size;
+    }
+    if (sidxOffset < 0) return null;
+    final sidxEnd = sidxOffset + sidxSize;
+    if (head.length < sidxEnd) {
+      head = await _fetchBytes(audio, 0, sidxEnd - 1, abort);
+      if (head == null || head.length < sidxEnd) return null;
+    }
+    final index = _parseSidx(head, sidxOffset, sidxSize);
+    if (index == null) return null;
+
+    // Absolute URIs: when just_audio fronts this playlist with its own
+    // header-injection proxy it would otherwise need to register every
+    // nested URI, which it only does for non-comment lines under specific
+    // conditions. Absolute URIs let AVPlayer reach this server directly.
+    final media = 'http://127.0.0.1:$port'
+        '/a/$videoId/${pref.name}.${audio.extension}';
+    final out = BytesBuilder();
+    void line(String s) => out.add(utf8.encode('$s\n'));
+    line('#EXTM3U');
+    line('#EXT-X-VERSION:7');
+    line('#EXT-X-TARGETDURATION:${index.targetDuration}');
+    line('#EXT-X-MEDIA-SEQUENCE:0');
+    line('#EXT-X-PLAYLIST-TYPE:VOD');
+    line('#EXT-X-MAP:URI="$media",BYTERANGE="$sidxOffset@0"');
+    var offset = index.firstByte;
+    for (final seg in index.segments) {
+      line('#EXTINF:${seg.seconds.toStringAsFixed(6)},');
+      line('#EXT-X-BYTERANGE:${seg.length}@$offset');
+      line(media);
+      offset += seg.length;
+    }
+    line('#EXT-X-ENDLIST');
+    return out.takeBytes();
+  }
+
+  Future<Uint8List?> _fetchBytes(
+      ResolvedAudio audio, int start, int end, Completer<void> abort) async {
+    final total = audio.contentLength;
+    if (total != null) end = min(end, total - 1);
+    final upstream = await _fetch(audio, 'bytes=$start-$end', abort);
+    if (upstream.statusCode != 206) {
+      await upstream.stream.listen(null).cancel();
+      return null;
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in _body(upstream, end - start + 1)) {
+      if (abort.isCompleted) break;
+      bytes.add(chunk);
+    }
+    return bytes.takeBytes();
+  }
+
+  static int _u16(Uint8List d, int o) => (d[o] << 8) | d[o + 1];
+
+  static int _u32(Uint8List d, int o) =>
+      (d[o] << 24) | (d[o + 1] << 16) | (d[o + 2] << 8) | d[o + 3];
+
+  static int _u64(Uint8List d, int o) => (_u32(d, o) << 32) | _u32(d, o + 4);
+
+  /// Parses a `sidx` box. [sidxOffset] is where the box starts inside [head].
+  static _Sidx? _parseSidx(Uint8List head, int sidxOffset, int sidxSize) {
+    var p = sidxOffset + 8; // past size+type
+    if (sidxSize < 32 || p + 24 > head.length) return null;
+    final version = head[p];
+    p += 8; // version+flags, reference_ID
+    final timescale = _u32(head, p);
+    p += 4;
+    if (timescale == 0) return null;
+    int firstOffset;
+    if (p + (version == 0 ? 8 : 16) > head.length) return null;
+    if (version == 0) {
+      p += 4; // earliest_presentation_time
+      firstOffset = _u32(head, p);
+      p += 4;
+    } else {
+      p += 8;
+      firstOffset = _u64(head, p);
+      p += 8;
+    }
+    p += 2; // reserved
+    if (p + 2 > head.length) return null;
+    final count = _u16(head, p);
+    p += 2;
+    if (count == 0 || p + count * 12 > sidxOffset + sidxSize) return null;
+    final segments = <_Segment>[];
+    var maxDur = 0.0;
+    for (var i = 0; i < count; i++) {
+      final size = _u32(head, p) & 0x7FFFFFFF;
+      final dur = _u32(head, p + 4) / timescale;
+      p += 12; // skip starts_with_SAP/SAP_type/SAP_delta_time
+      if (size <= 0) return null;
+      if (dur > maxDur) maxDur = dur;
+      segments.add(_Segment(size, dur));
+    }
+    if (maxDur <= 0) return null;
+    return _Sidx(
+        sidxOffset + sidxSize + firstOffset, segments, maxDur.ceil());
+  }
+}
+
+class _Segment {
+  final int length;
+  final double seconds;
+  const _Segment(this.length, this.seconds);
+}
+
+class _Sidx {
+  final int firstByte;
+  final List<_Segment> segments;
+  final int targetDuration;
+  const _Sidx(this.firstByte, this.segments, this.targetDuration);
 }
