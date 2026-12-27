@@ -260,18 +260,47 @@ class AudioResolver {
 
   /// A 2-byte range request: cheaper and more reliable than HEAD.
   Future<bool> _validate(Uri url, String userAgent) async {
+    final abort = Completer<void>();
+    void cancel() {
+      if (!abort.isCompleted) abort.complete();
+    }
+
+    final deadline = Timer(validateTimeout, cancel);
+    final sw = Stopwatch()..start();
+    StreamIterator<List<int>>? body;
+    var abandoned = false;
     try {
-      final req = http.Request('GET', url)
+      final req = http.AbortableRequest('GET', url, abortTrigger: abort.future)
         ..headers['Range'] = 'bytes=0-1'
         ..headers['User-Agent'] = userAgent;
-      final res = await _http.send(req).timeout(validateTimeout);
-      await res.stream.drain<void>();
-      if (res.statusCode == 200 || res.statusCode == 206) return true;
-      _log.fine('Validation of itag ${url.queryParameters['itag']} '
-          'returned ${res.statusCode}');
+      final pending = _http.send(req);
+      unawaited(pending.then<void>((res) async {
+        if (abandoned) await res.stream.listen(null).cancel();
+      }, onError: (Object _) {}));
+      final res = await pending.timeout(validateTimeout, onTimeout: () {
+        abandoned = true;
+        throw TimeoutException('Validation response timed out');
+      });
+      body = StreamIterator(res.stream);
+      if (res.statusCode != 200 && res.statusCode != 206) {
+        _log.fine('Validation of itag ${url.queryParameters['itag']} '
+            'returned ${res.statusCode}');
+        return false;
+      }
+      var received = 0;
+      while (await body.moveNext().timeout(validateTimeout - sw.elapsed)) {
+        received += body.current.length;
+        if (received >= 2) return true;
+      }
       return false;
     } on TimeoutException {
       return false;
+    } on http.ClientException {
+      return false;
+    } finally {
+      deadline.cancel();
+      cancel();
+      await body?.cancel();
     }
   }
 }

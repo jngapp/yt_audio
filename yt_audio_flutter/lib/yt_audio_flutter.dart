@@ -22,6 +22,8 @@ YtAudio createYtAudio({
   String? serverApiKey,
   bool enableJsSolver = true,
   bool useProxy = true,
+  int proxyChunkSize = 10 * 1024 * 1024,
+  Duration proxyRequestTimeout = const Duration(seconds: 30),
 }) {
   final webViewSupported =
       Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
@@ -32,5 +34,7 @@ YtAudio createYtAudio({
     serverFallback: serverFallback,
     serverApiKey: serverApiKey,
     useProxy: useProxy,
+    proxyChunkSize: proxyChunkSize,
+    proxyRequestTimeout: proxyRequestTimeout,
   );
 }

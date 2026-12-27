@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:test/test.dart';
 import 'package:yt_audio/yt_audio.dart';
 
@@ -13,6 +14,9 @@ class Upstream {
   final Uint8List data;
   final requests = <(String path, String? range, String? ua)>[];
   late HttpServer server;
+  bool ignoreRanges = false;
+  String? contentRangeOverride;
+  final methods = <String>[];
 
   Upstream(int size)
       : data = Uint8List.fromList(List.generate(size, (i) => i % 251));
@@ -20,7 +24,8 @@ class Upstream {
   Future<void> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((req) async {
-      final range = req.headers.value('range');
+      methods.add(req.method);
+      final range = ignoreRanges ? null : req.headers.value('range');
       requests.add((req.uri.path, range, req.headers.value('user-agent')));
       final res = req.response;
       if (req.uri.path.startsWith('/expired')) {
@@ -34,7 +39,8 @@ class Upstream {
         start = int.parse(m.group(1)!);
         if (m.group(2)!.isNotEmpty) end = min(int.parse(m.group(2)!), end);
         res.statusCode = 206;
-        res.headers.set('content-range', 'bytes $start-$end/${data.length}');
+        res.headers.set('content-range',
+            contentRangeOverride ?? 'bytes $start-$end/${data.length}');
       }
       res.headers.contentLength = end - start + 1;
       res.add(data.sublist(start, end + 1));
@@ -135,6 +141,192 @@ void main() {
     expect(res.statusCode, 200);
     expect(res.headers['content-length'], '100000');
     expect(upstream.requests, isEmpty);
+  });
+
+  test('does not serve a full-file 200 response as a seek range', () async {
+    upstream.ignoreRanges = true;
+    final response =
+        await client.get(playUri(), headers: {'Range': 'bytes=90000-90001'});
+    expect(response.statusCode, 502);
+    expect(response.bodyBytes, isEmpty);
+  });
+
+  test('rejects mismatched upstream Content-Range before sending audio',
+      () async {
+    upstream.contentRangeOverride = 'bytes 0-1/100000';
+    final response =
+        await client.get(playUri(), headers: {'Range': 'bytes=90000-90001'});
+    expect(response.statusCode, 502);
+    expect(response.bodyBytes, isEmpty);
+  });
+
+  test('rejects empty and zero suffix ranges', () async {
+    for (final range in ['bytes=-', 'bytes=-0']) {
+      final response = await client.get(playUri(), headers: {'Range': range});
+      expect(response.statusCode, 416);
+    }
+    expect(upstream.requests, isEmpty);
+  });
+
+  test('unknown-length HEAD sends HEAD upstream, not GET', () async {
+    await proxy.stop();
+    proxy = LocalAudioProxy((id, pref, {bool forceRefresh = false}) async {
+      final known = audio('/ok');
+      return ResolvedAudio(
+        videoId: known.videoId,
+        url: known.url,
+        mimeType: known.mimeType,
+        itag: known.itag,
+        bitrate: known.bitrate,
+        expiresAt: known.expiresAt,
+        client: known.client,
+      );
+    }, httpClient: client);
+    await proxy.start();
+    final response = await client.head(playUri());
+    expect(response.statusCode, 200);
+    expect(response.headers['content-length'], '100000');
+    expect(upstream.methods, ['HEAD']);
+  });
+
+  test('serves sparse multi-gigabyte tail and backward probes without scanning',
+      () async {
+    await proxy.stop();
+    const total = 5 * 1024 * 1024 * 1024;
+    final ranges = <String>[];
+    final mock = MockClient.streaming((req, _) async {
+      final range = req.headers['Range']!;
+      ranges.add(range);
+      final parts = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+      final start = int.parse(parts[1]!);
+      final end = int.parse(parts[2]!);
+      return http.StreamedResponse(Stream.value([1, 2]), 206,
+          contentLength: 2,
+          headers: {'content-range': 'bytes $start-$end/$total'});
+    });
+    addTearDown(mock.close);
+    proxy = LocalAudioProxy(
+        (id, pref, {bool forceRefresh = false}) async =>
+            audio('/ok', length: total),
+        httpClient: mock);
+    await proxy.start();
+    for (final range in ['bytes=-2', 'bytes=0-1']) {
+      final response = await client.get(playUri(), headers: {'Range': range});
+      expect(response.statusCode, 206);
+      expect(response.bodyBytes, [1, 2]);
+    }
+    expect(ranges, ['bytes=${total - 2}-${total - 1}', 'bytes=0-1']);
+  });
+
+  test('stalled upstream bodies time out and cancel their subscription',
+      () async {
+    await proxy.stop();
+    final cancelled = Completer<void>();
+    final body = StreamController<List<int>>(onCancel: cancelled.complete);
+    addTearDown(() => unawaited(body.close()));
+    final mock = MockClient.streaming((req, _) async => http.StreamedResponse(
+        body.stream, 206,
+        contentLength: 2, headers: {'content-range': 'bytes 0-1/100000'}));
+    addTearDown(mock.close);
+    proxy = LocalAudioProxy(
+        (id, pref, {bool forceRefresh = false}) async => audio('/ok'),
+        httpClient: mock,
+        requestTimeout: const Duration(milliseconds: 100));
+    await proxy.start();
+    await expectLater(
+        client.get(playUri(), headers: {'Range': 'bytes=0-1'}).timeout(
+            const Duration(seconds: 2)),
+        throwsA(isA<http.ClientException>()));
+    await cancelled.future.timeout(const Duration(seconds: 1));
+  });
+
+  test('stop aborts active upstream requests', () async {
+    await proxy.stop();
+    final aborted = Completer<void>();
+    final body = StreamController<List<int>>();
+    addTearDown(() => unawaited(body.close()));
+    final mock = MockClient.streaming((req, _) async {
+      unawaited((req as http.Abortable).abortTrigger!.then((_) {
+        if (!aborted.isCompleted) aborted.complete();
+        unawaited(body.close());
+      }));
+      body.add([1, 2]);
+      return http.StreamedResponse(body.stream, 206,
+          contentLength: 100000,
+          headers: {'content-range': 'bytes 0-99999/100000'});
+    });
+    addTearDown(mock.close);
+    proxy = LocalAudioProxy(
+        (id, pref, {bool forceRefresh = false}) async => audio('/ok'),
+        httpClient: mock,
+        chunkSize: 100000);
+    await proxy.start();
+    final socket = await Socket.connect('127.0.0.1', proxy.port);
+    addTearDown(socket.destroy);
+    socket.write('GET ${playUri().path} HTTP/1.1\r\nHost: localhost\r\n\r\n');
+    final subscription = socket.listen((_) {});
+    addTearDown(subscription.cancel);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await proxy.stop();
+    await aborted.future.timeout(const Duration(seconds: 1));
+    final head = await client.head(upstream.url('/ok'));
+    expect(head.statusCode, 200);
+  });
+
+  test('header timeout aborts the request and cancels a late response',
+      () async {
+    await proxy.stop();
+    final pending = Completer<http.StreamedResponse>();
+    final cancelled = Completer<void>();
+    final body = StreamController<List<int>>(onCancel: cancelled.complete);
+    addTearDown(() => unawaited(body.close()));
+    Future<void>? abort;
+    final mock = MockClient.streaming((req, _) {
+      abort = (req as http.Abortable).abortTrigger;
+      return pending.future;
+    });
+    addTearDown(mock.close);
+    proxy = LocalAudioProxy(
+        (id, pref, {bool forceRefresh = false}) async => audio('/ok'),
+        httpClient: mock,
+        requestTimeout: const Duration(milliseconds: 50));
+    await proxy.start();
+    final response =
+        await client.get(playUri()).timeout(const Duration(seconds: 1));
+    expect(response.statusCode, 502);
+    await abort!.timeout(const Duration(seconds: 1));
+    pending.complete(http.StreamedResponse(body.stream, 206));
+    await cancelled.future.timeout(const Duration(seconds: 1));
+  });
+
+  test('accepts a 200 only for an entire requested resource', () async {
+    await proxy.stop();
+    upstream.ignoreRanges = true;
+    proxy = LocalAudioProxy(
+        (id, pref, {bool forceRefresh = false}) async => audio('/ok'),
+        httpClient: client,
+        chunkSize: 100000);
+    await proxy.start();
+    final response = await client.get(playUri());
+    expect(response.statusCode, 200);
+    expect(response.bodyBytes, upstream.data);
+  });
+
+  test('rejects invalid proxy limits', () {
+    for (final size in [0, -1]) {
+      expect(
+          () => LocalAudioProxy(
+              (id, pref, {bool forceRefresh = false}) async => audio('/ok'),
+              httpClient: client,
+              chunkSize: size),
+          throwsArgumentError);
+    }
+    expect(
+        () => LocalAudioProxy(
+            (id, pref, {bool forceRefresh = false}) async => audio('/ok'),
+            httpClient: client,
+            requestTimeout: Duration.zero),
+        throwsArgumentError);
   });
 
   test('unknown paths return 404', () async {

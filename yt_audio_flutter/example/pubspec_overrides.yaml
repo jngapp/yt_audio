@@ -1,0 +1,3 @@
+dependency_overrides:
+  yt_audio:
+    path: ../../yt_audio

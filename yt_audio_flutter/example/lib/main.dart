@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:just_audio/just_audio.dart';
 import 'package:logging/logging.dart';
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:yt_audio_flutter/yt_audio_flutter.dart';
 
 final yt = createYtAudio(
+  proxyChunkSize: Platform.isIOS ? 512 * 1024 : 10 * 1024 * 1024,
   // Optional: point these at your yt_audio_server deployment.
   remoteConfigUrl: const String.fromEnvironment('YTA_CONFIG_URL').isEmpty
       ? null
@@ -33,13 +35,17 @@ class PlayTiming {
   final ResolvedAudio audio;
   final Duration toUrl;
   final Duration toFirstAudio;
+  final Duration toPrepared;
 
-  PlayTiming(this.audio, this.toUrl, this.toFirstAudio);
+  PlayTiming(this.audio, this.toUrl, this.toFirstAudio, this.toPrepared);
 
   @override
   String toString() =>
-      'URL in ${toUrl.inMilliseconds} ms, audio in '
-      '${toFirstAudio.inMilliseconds} ms\n$audio';
+      'URL in ${toUrl.inMilliseconds} ms, prepared in '
+      '${toPrepared.inMilliseconds} ms, audio in '
+      '${toFirstAudio.inMilliseconds} ms\n$audio\n'
+      'size: ${audio.contentLength ?? 'unknown'} bytes, '
+      'duration: ${audio.duration ?? 'unknown'}';
 }
 
 /// Resolves [input] and starts playback, returning the timings.
@@ -47,17 +53,75 @@ Future<PlayTiming> resolveAndPlay(
   AudioPlayer player,
   String input, {
   AudioPreference preference = AudioPreference.balanced,
+  void Function(String)? onStatus,
 }) async {
   final sw = Stopwatch()..start();
-  final audio = await yt.resolve(input, preference: preference);
+  onStatus?.call('Resolving audio URL...');
+  final audio = await yt
+      .resolve(input, preference: preference)
+      .timeout(
+        const Duration(seconds: 45),
+        onTimeout: () =>
+            throw TimeoutException('Audio URL resolution timed out'),
+      );
   final toUrl = sw.elapsed;
-  await player.setUrl(audio.playbackUri.toString());
-  unawaited(player.play());
-  await player.positionStream
-      .firstWhere((p) => p > Duration.zero)
-      .timeout(const Duration(seconds: 30));
-  return PlayTiming(audio, toUrl, sw.elapsed);
+  onStatus?.call(
+    'URL resolved in ${toUrl.inMilliseconds} ms. '
+    'Preparing ${audio.mimeType}, ${audio.bitrate ~/ 1000} kbps, '
+    '${audio.contentLength ?? 'unknown'} bytes...',
+  );
+  try {
+    await player
+        .setUrl(audio.playbackUri.toString())
+        .timeout(
+          const Duration(seconds: 30),
+          onTimeout: () =>
+              throw TimeoutException('Player preparation timed out'),
+        );
+    final toPrepared = sw.elapsed;
+    onStatus?.call('Player prepared. Waiting for first audio...');
+    final started = Completer<void>();
+    final positions = player.positionStream.listen(
+      (p) {
+        if (p > Duration.zero && !started.isCompleted) started.complete();
+      },
+      onError: (Object e, StackTrace s) {
+        if (!started.isCompleted) started.completeError(e, s);
+      },
+    );
+    unawaited(
+      player.play().catchError((Object e, StackTrace s) {
+        if (!started.isCompleted) started.completeError(e, s);
+      }),
+    );
+    try {
+      await started.future.timeout(
+        const Duration(seconds: 30),
+        onTimeout: () => throw TimeoutException('First audio timed out'),
+      );
+    } finally {
+      await positions.cancel();
+    }
+    return PlayTiming(audio, toUrl, sw.elapsed, toPrepared);
+  } on Object {
+    await player.stop();
+    rethrow;
+  }
 }
+
+AudioPlayer createDemoPlayer() => AudioPlayer(
+  audioLoadConfiguration: Platform.isIOS
+      ? const AudioLoadConfiguration(
+          darwinLoadControl: DarwinLoadControl(
+            preferredForwardBufferDuration: Duration(seconds: 30),
+            automaticallyWaitsToMinimizeStalling: bool.fromEnvironment(
+              'YTA_IOS_WAIT_TO_MINIMIZE_STALLING',
+              defaultValue: true,
+            ),
+          ),
+        )
+      : null,
+);
 
 class DemoPage extends StatefulWidget {
   const DemoPage({super.key});
@@ -67,7 +131,7 @@ class DemoPage extends StatefulWidget {
 }
 
 class _DemoPageState extends State<DemoPage> {
-  final _player = AudioPlayer();
+  final _player = createDemoPlayer();
   final _input = TextEditingController(text: 'https://youtu.be/dQw4w9WgXcQ');
   var _pref = AudioPreference.balanced;
   String _status = 'Idle';
@@ -83,12 +147,15 @@ class _DemoPageState extends State<DemoPage> {
         _player,
         _input.text,
         preference: _pref,
+        onStatus: (status) {
+          if (mounted) setState(() => _status = status);
+        },
       );
-      setState(() => _status = timing.toString());
+      if (mounted) setState(() => _status = timing.toString());
     } catch (e) {
-      setState(() => _status = 'Error: $e');
+      if (mounted) setState(() => _status = 'Error: $e');
     } finally {
-      setState(() => _busy = false);
+      if (mounted) setState(() => _busy = false);
     }
   }
 

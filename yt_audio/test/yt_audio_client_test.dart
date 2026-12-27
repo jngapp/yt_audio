@@ -111,6 +111,40 @@ void main() {
     await yt.dispose();
   });
 
+  test('forwards configured proxy chunk size to upstream requests', () async {
+    final ranges = <String>[];
+    final upstream = MockClient((req) async {
+      if (req.url.path == '/youtubei/v1/player') {
+        return http.Response(json.encode(playerJson([audioFormat(140)])), 200);
+      }
+      final range = req.headers['Range']!;
+      ranges.add(range);
+      final parts = RegExp(r'bytes=(\d+)-(\d+)').firstMatch(range)!;
+      final start = int.parse(parts[1]!);
+      final end = int.parse(parts[2]!);
+      return http.Response.bytes(List.filled(end - start + 1, 7), 206,
+          headers: {'content-range': 'bytes $start-$end/1000'});
+    });
+    addTearDown(upstream.close);
+    final yt = YtAudio(
+        httpClient: upstream, platform: AudioPlatform.ios, proxyChunkSize: 64);
+    addTearDown(yt.dispose);
+    final audio = await yt.resolve('dQw4w9WgXcQ');
+    ranges.clear();
+    final response =
+        await http.get(audio.playbackUri, headers: {'Range': 'bytes=100-199'});
+    expect(response.statusCode, 206);
+    expect(response.bodyBytes, List.filled(100, 7));
+    expect(ranges, ['bytes=100-163', 'bytes=164-199']);
+  });
+
+  test('validates public proxy limits', () {
+    expect(() => YtAudio(proxyChunkSize: 0), throwsArgumentError);
+    expect(() => YtAudio(proxyChunkSize: -1), throwsArgumentError);
+    expect(
+        () => YtAudio(proxyRequestTimeout: Duration.zero), throwsArgumentError);
+  });
+
   group('RemoteConfigLoader', () {
     test('uses bundled config, then stores a valid remote config', () async {
       final store = MemoryStore();

@@ -4,6 +4,9 @@
 - `dart test -P live` runs live YouTube tests (fast path, JS solver via node/deno, proxy). Needs network plus `node` or `deno` on PATH. A "Sign in to confirm you're not a bot" result means IP reputation, not a code failure; those cases are skipped.
 - Server: `cd server/yt_audio_server && pip install -r requirements.txt pytest && pytest -q`. Add `YTA_LIVE=1` for the live yt-dlp smoke test.
 - Flutter integration (`../yt_audio_flutter/example`): `flutter test integration_test -d <android-device>` checks the WebView solver, real playback through the proxy, and the cache.
+- Local `pubspec_overrides.yaml` files in the Flutter wrapper and example select the sibling `yt_audio` package; otherwise the wrapper resolves its core dependency from Git.
+- Flutter static/compile checks: `flutter analyze --no-pub` in `../yt_audio_flutter`, then `flutter build bundle --debug --no-pub` in its `example` directory.
+- Long-audio device regression: from the example, run `flutter test integration_test -d <device> --dart-define=YTA_LONG_VIDEO_ID=XM-RfCrjB-Q`. iOS requires macOS/Xcode. The optional `YTA_IOS_WAIT_TO_MINIMIZE_STALLING=false` define enables comparison against the default iOS waiting policy.
 
 # Maintenance
 

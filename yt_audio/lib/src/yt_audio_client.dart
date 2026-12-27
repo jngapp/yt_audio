@@ -63,7 +63,15 @@ class YtAudio {
     http.Client? httpClient,
     Duration hedgeDelay = const Duration(milliseconds: 700),
     bool persistUrls = true,
+    int proxyChunkSize = 10 * 1024 * 1024,
+    Duration proxyRequestTimeout = const Duration(seconds: 30),
   }) {
+    if (proxyChunkSize <= 0) {
+      throw ArgumentError.value(proxyChunkSize, 'proxyChunkSize');
+    }
+    if (proxyRequestTimeout <= Duration.zero) {
+      throw ArgumentError.value(proxyRequestTimeout, 'proxyRequestTimeout');
+    }
     final kv = store ?? MemoryStore();
     final client = httpClient ?? http.Client();
     return YtAudio._(
@@ -87,6 +95,8 @@ class YtAudio {
               apiKey: serverApiKey, httpClient: client),
       cache: UrlCache(store: persistUrls ? kv : null),
       hedgeDelay: hedgeDelay,
+      proxyChunkSize: proxyChunkSize,
+      proxyRequestTimeout: proxyRequestTimeout,
     );
   }
 
@@ -101,6 +111,8 @@ class YtAudio {
     required ServerResolver? server,
     required UrlCache cache,
     required Duration hedgeDelay,
+    required int proxyChunkSize,
+    required Duration proxyRequestTimeout,
   })  : _http = httpClient,
         _ownsHttp = ownsHttp,
         _configLoader = configLoader,
@@ -114,7 +126,10 @@ class YtAudio {
       solver: _solver,
       hedgeDelay: hedgeDelay,
     );
-    _proxy = LocalAudioProxy(_lookup, httpClient: _http);
+    _proxy = LocalAudioProxy(_lookup,
+        httpClient: _http,
+        chunkSize: proxyChunkSize,
+        requestTimeout: proxyRequestTimeout);
   }
 
   /// The config currently in use.

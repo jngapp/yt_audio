@@ -91,6 +91,68 @@ AudioResolver _resolver(FakeYouTube yt,
     );
 
 void main() {
+  for (final status in [200, 206]) {
+    test('validation cancels a $status body after the probe bytes', () async {
+      var cancelled = false;
+      final body = StreamController<List<int>>(
+        onCancel: () => cancelled = true,
+      );
+      addTearDown(() => unawaited(body.close()));
+      final client = MockClient.streaming((req, _) async {
+        if (req.url.path == '/videoplayback') {
+          body.add([1, 2, 3, 4]);
+          return http.StreamedResponse(body.stream, status);
+        }
+        return http.StreamedResponse(
+          Stream.value(
+              utf8.encode(json.encode(playerJson([audioFormat(140)])))),
+          200,
+        );
+      });
+      final resolver = AudioResolver(
+        httpClient: client,
+        config: () => testConfig(jslessClients: ['fast']),
+        selector: const FormatSelector(AudioPlatform.ios),
+      );
+      final audio = await resolver
+          .resolve('vid', AudioPreference.balanced)
+          .timeout(const Duration(seconds: 1));
+      expect(audio.itag, 140);
+      expect(cancelled, isTrue);
+    });
+  }
+
+  test('validation times out when response headers arrive but body stalls',
+      () async {
+    var cancelled = false;
+    final body = StreamController<List<int>>(
+      onCancel: () => cancelled = true,
+    );
+    addTearDown(() => unawaited(body.close()));
+    final client = MockClient.streaming((req, _) async {
+      if (req.url.path == '/videoplayback') {
+        return http.StreamedResponse(body.stream, 206);
+      }
+      return http.StreamedResponse(
+        Stream.value(utf8.encode(json.encode(playerJson([audioFormat(140)])))),
+        200,
+      );
+    });
+    final resolver = AudioResolver(
+      httpClient: client,
+      config: () => testConfig(jslessClients: ['fast'], fallbackClients: []),
+      selector: const FormatSelector(AudioPlatform.ios),
+      validateTimeout: const Duration(milliseconds: 50),
+    );
+    await expectLater(
+      resolver
+          .resolve('vid', AudioPreference.balanced)
+          .timeout(const Duration(seconds: 1)),
+      throwsA(isA<ResolveFailedException>()),
+    );
+    expect(cancelled, isTrue);
+  });
+
   test('JS-less client wins without starting the JS client', () async {
     final yt = FakeYouTube()
       ..responses[1] = playerJson([
