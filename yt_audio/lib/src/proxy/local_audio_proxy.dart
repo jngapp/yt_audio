@@ -41,6 +41,7 @@ class LocalAudioProxy {
   final _playlists = <String, Future<Uint8List?>>{};
   HttpServer? _server;
   Future<void>? _starting;
+  int? _lastPort;
 
   LocalAudioProxy(this._lookup,
       {required http.Client httpClient,
@@ -56,16 +57,71 @@ class LocalAudioProxy {
 
   bool get isRunning => _server != null;
 
-  int get port => _server!.port;
+  int get port =>
+      _server?.port ??
+      (throw StateError('LocalAudioProxy is not running'));
 
-  Future<void> start() => _starting ??= _start();
+  Future<void> start() async {
+    try {
+      await (_starting ??= _start());
+    } catch (_) {
+      _starting = null;
+      rethrow;
+    }
+  }
+
+  /// Starts the server if it is not accepting connections.
+  ///
+  /// Mobile operating systems can reclaim the listening socket while the app
+  /// is suspended; [_server] then stays non-null but nothing can connect. A
+  /// loopback probe detects that case and rebinds — preferring the previous
+  /// port so already-issued URLs and HLS playlists keep working.
+  Future<void> ensureRunning() async {
+    final server = _server;
+    if (server != null && await _accepting(server.port)) return;
+    if (server != null) {
+      _log.info('Loopback listener unresponsive, rebinding');
+      await server.close(force: true);
+      _server = null;
+      _starting = null;
+    }
+    await start();
+  }
+
+  static Future<bool> _accepting(int port) async {
+    try {
+      final socket = await Socket.connect(InternetAddress.loopbackIPv4, port,
+          timeout: const Duration(milliseconds: 500));
+      await socket.close();
+      return true;
+    } on Object {
+      return false;
+    }
+  }
 
   Future<void> _start() async {
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final preferred = _lastPort;
+    HttpServer server;
+    try {
+      server = await HttpServer.bind(
+          InternetAddress.loopbackIPv4, preferred ?? 0);
+    } on SocketException {
+      if (preferred == null) rethrow;
+      _log.fine('Port $preferred unavailable, falling back to ephemeral');
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    }
     server.autoCompress = false;
-    server.listen((req) => unawaited(_handle(req)));
+    server.listen((req) => unawaited(_handle(req)),
+        onDone: _listenerDied, onError: _listenerDied, cancelOnError: true);
     _server = server;
+    _lastPort = server.port;
     _log.fine('Listening on 127.0.0.1:${server.port}');
+  }
+
+  void _listenerDied([Object? _]) {
+    _log.info('Loopback listener closed');
+    _server = null;
+    _starting = null;
   }
 
   Future<void> stop() async {
@@ -175,7 +231,20 @@ class LocalAudioProxy {
       var refreshed = false;
       while (pos <= end && !abort.isCompleted) {
         final chunkEnd = min(pos + chunkSize - 1, end);
-        final upstream = await _fetch(audio, 'bytes=$pos-$chunkEnd', abort);
+        http.StreamedResponse upstream;
+        try {
+          upstream = await _fetch(audio, 'bytes=$pos-$chunkEnd', abort);
+        } on Object catch (e) {
+          // Stale keep-alive socket or dead upstream after a suspend/network
+          // change: re-resolve once and retry on a fresh connection.
+          if (abort.isCompleted || refreshed || e is! SocketException && e is! http.ClientException && e is! TimeoutException) {
+            rethrow;
+          }
+          _log.info('Upstream ${e.runtimeType} for $videoId, re-resolving');
+          audio = await _reResolve(videoId, pref, audio.itag, total);
+          refreshed = true;
+          continue;
+        }
         if (upstream.statusCode != 206 && upstream.statusCode != 200) {
           await upstream.stream.listen(null).cancel();
           if (refreshed) {
@@ -183,12 +252,7 @@ class LocalAudioProxy {
           }
           _log.info(
               'Upstream ${upstream.statusCode} for $videoId, re-resolving');
-          final fresh = await _lookup(videoId, pref, forceRefresh: true)
-              .timeout(requestTimeout);
-          if (fresh.itag != audio.itag || fresh.contentLength != total) {
-            throw const HttpException('Stream changed after re-resolve');
-          }
-          audio = fresh;
+          audio = await _reResolve(videoId, pref, audio.itag, total);
           refreshed = true;
           continue;
         }
@@ -228,6 +292,18 @@ class LocalAudioProxy {
       }
       _log.fine('${req.method} completed in ${sw.elapsedMilliseconds} ms');
     }
+  }
+
+  /// Re-resolves after an upstream failure; throws if the stream identity
+  /// changed (byte offsets would no longer match what the player expects).
+  Future<ResolvedAudio> _reResolve(
+      String videoId, AudioPreference pref, int itag, int total) async {
+    final fresh =
+        await _lookup(videoId, pref, forceRefresh: true).timeout(requestTimeout);
+    if (fresh.itag != itag || fresh.contentLength != total) {
+      throw const HttpException('Stream changed after re-resolve');
+    }
+    return fresh;
   }
 
   int? _rangeLength(

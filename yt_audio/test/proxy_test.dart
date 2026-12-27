@@ -435,6 +435,76 @@ void main() {
     expect(req.statusCode, 200); // redirected to /a/...
   });
 
+  test('re-resolves and retries once on a transport error', () async {
+    await proxy.stop();
+    var calls = 0;
+    final mock = MockClient.streaming((req, _) async {
+      calls++;
+      if (calls == 1) {
+        throw http.ClientException('connection reset', req.url);
+      }
+      return http.StreamedResponse(
+          Stream.value(upstream.data.sublist(0, 2)), 206,
+          contentLength: 2,
+          headers: {'content-range': 'bytes 0-1/100000'});
+    });
+    addTearDown(mock.close);
+    proxy = LocalAudioProxy((id, pref, {bool forceRefresh = false}) async {
+      lookups.add(forceRefresh);
+      return audio('/ok');
+    }, httpClient: mock, chunkSize: 30000);
+    await proxy.start();
+    final res =
+        await client.get(playUri(), headers: {'Range': 'bytes=0-1'});
+    expect(res.statusCode, 206);
+    expect(res.bodyBytes, upstream.data.sublist(0, 2));
+    expect(lookups, [false, true]);
+  });
+
+  test('transport error still fails after a re-resolve', () async {
+    await proxy.stop();
+    final mock = MockClient.streaming((req, _) =>
+        throw http.ClientException('connection reset', req.url));
+    addTearDown(mock.close);
+    proxy = LocalAudioProxy((id, pref, {bool forceRefresh = false}) async {
+      lookups.add(forceRefresh);
+      return audio('/ok');
+    }, httpClient: mock);
+    await proxy.start();
+    final res = await client.get(playUri());
+    expect(res.statusCode, 502);
+    expect(lookups, [false, true]);
+  });
+
+  test('ensureRunning restarts a stopped proxy on the same port', () async {
+    final port = proxy.port;
+    await proxy.stop();
+    expect(proxy.isRunning, isFalse);
+    await proxy.ensureRunning();
+    expect(proxy.isRunning, isTrue);
+    expect(proxy.port, port);
+    final res = await client.get(playUri());
+    expect(res.statusCode, 200);
+  });
+
+  test('ensureRunning falls back to an ephemeral port when taken', () async {
+    final port = proxy.port;
+    await proxy.stop();
+    // Occupy the previous port so rebind must fall back.
+    final blocker = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
+    addTearDown(() => blocker.close(force: true));
+    await proxy.ensureRunning();
+    expect(proxy.isRunning, isTrue);
+    expect(proxy.port, isNot(port));
+    final res = await client.get(playUri());
+    expect(res.statusCode, 200);
+  });
+
+  test('ensureRunning is a no-op while healthy', () async {
+    await proxy.ensureRunning();
+    expect(proxy.isRunning, isTrue);
+  });
+
   test('unknown paths return 404', () async {
     final res =
         await client.get(Uri.parse('http://127.0.0.1:${proxy.port}/nope'));

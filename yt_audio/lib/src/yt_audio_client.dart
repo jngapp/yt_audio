@@ -144,7 +144,22 @@ class YtAudio {
   /// Loads the config and starts the proxy. The JS solver and the remote
   /// config refresh continue in the background. Safe to call repeatedly;
   /// [resolve] calls it implicitly.
-  Future<void> warmUp() => _warm ??= _warmUp();
+  Future<void> warmUp() async {
+    try {
+      await (_warm ??= _warmUp());
+    } catch (_) {
+      _warm = null;
+      rethrow;
+    }
+  }
+
+  /// Verifies the local proxy is still accepting connections and restarts it
+  /// if the OS reclaimed the socket while the app was suspended. Cheap;
+  /// intended for app-resume hooks. [resolve] calls it implicitly.
+  Future<void> ensureReady() async {
+    await warmUp();
+    if (useProxy) await _proxy.ensureRunning();
+  }
 
   Future<void> _warmUp() async {
     _config = await _configLoader.loadCached();
@@ -165,7 +180,7 @@ class YtAudio {
   Future<ResolvedAudio> resolve(String urlOrId,
       {AudioPreference preference = AudioPreference.balanced,
       bool forceRefresh = false}) async {
-    await warmUp();
+    await ensureReady();
     final audio = await _lookup(parseVideoId(urlOrId), preference,
         forceRefresh: forceRefresh);
     final proxied = useProxy && audio.mimeType != 'application/x-mpegURL';
@@ -230,6 +245,7 @@ class YtAudio {
 
   Future<void> dispose() async {
     await _proxy.stop();
+    _warm = null;
     await _solver?.runtime.dispose();
     if (_ownsHttp) _http.close();
   }

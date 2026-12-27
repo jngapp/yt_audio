@@ -6,7 +6,9 @@
   <component name="ChangeListManager">
     <list default="true" id="0d7af5f3-f8cd-4da1-92b5-152db1d56fd4" name="Changes" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/yt_audio_flutter/pubspec.yaml" beforeDir="false" afterPath="$PROJECT_DIR$/yt_audio_flutter/pubspec.yaml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/yt_audio/lib/src/proxy/local_audio_proxy.dart" beforeDir="false" afterPath="$PROJECT_DIR$/yt_audio/lib/src/proxy/local_audio_proxy.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/yt_audio/lib/src/yt_audio_client.dart" beforeDir="false" afterPath="$PROJECT_DIR$/yt_audio/lib/src/yt_audio_client.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/yt_audio/test/proxy_test.dart" beforeDir="false" afterPath="$PROJECT_DIR$/yt_audio/test/proxy_test.dart" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -61,7 +63,7 @@
       <option name="presentableId" value="Default" />
       <updated>1797828138901</updated>
       <workItem from="1797828140102" duration="1143000" />
-      <workItem from="1798397382266" duration="614000" />
+      <workItem from="1798397382266" duration="2037000" />
     </task>
     <servers />
   </component>
